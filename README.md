@@ -1,5 +1,33 @@
 # PhyNEO OpenMM Plugin
 
+## This fork: all-mixed real FFTs for fixed-box hexane MD
+
+The `all-mixed-realfft` branch adds CUDA mixed-precision real FFTs for
+permanent multipoles, induced polarization, and native C6/C8/C10 dispersion
+PME. Double precision remains available. Use one GPU and an orthorhombic box;
+single-precision native dispersion is not supported.
+
+Build locally against OpenMM in the activated environment, then validate on a GPU:
+
+```bash
+bash scripts/build_portable.sh
+python mywork/validate_build.py
+```
+
+The existing validation suite checks the double-precision reference workflow.
+Before a long mixed run, smoke-test the desired model and GPU. For example,
+for a fresh 1 ps NVT run at 350 K (2,000 steps of 0.5 fs):
+
+```bash
+python mywork/run_hexane_md_pme.py INPUT.pdb 1 350 nvt --mixed --xml YOUR_HEXANE_PLUGIN.xml
+```
+
+Use a trusted converted **OpenMM plugin XML**, not the upstream DMFF XML.
+Omitting `--xml` selects the original bundled hexane model, **not** the
+neutral refit. Omitting `--mixed` retains the previous 1 fs double-precision
+default. This command starts from coordinates, not a checkpoint; the older
+double-only checkpoint continuation script is not a mixed-restart utility.
+
 This plugin implements polarizable multipole electrostatics for OpenMM, supporting the [MPID](https://doi.org/10.1063/1.4984113) formulation of the CHARMM Drude force field. The code supports multipoles up to octopoles with induced dipoles (isotropic or anisotropic).
 
 ## Features

@@ -519,9 +519,9 @@ void CudaCalcPhyNEOForceKernel::initialize(const System& system, const PhyNEOFor
 
         Vec3 boxA, boxB, boxC;
         system.getDefaultPeriodicBoxVectors(boxA, boxB, boxC);
-        // Preserve the complex path for single/mixed and initially triclinic
-        // systems. The production runner supports orthorhombic CUDA double.
-        useRealFFT = cu.getUseDoublePrecision() &&
+        // Experimental mixed R2C/C2R path. Keep single and initially triclinic
+        // contexts on the existing complex path. Preserve the odd-grid fix.
+        useRealFFT = (cu.getUseDoublePrecision() || cu.getUseMixedPrecision()) &&
             boxA[1] == 0 && boxA[2] == 0 && boxB[0] == 0 &&
             boxB[2] == 0 && boxC[0] == 0 && boxC[1] == 0;
 
@@ -580,11 +580,11 @@ void CudaCalcPhyNEOForceKernel::initialize(const System& system, const PhyNEOFor
         pmeAtomRange = CudaArray::create<int>(cu, gridSizeX*gridSizeY*gridSizeZ+1, "pmeAtomRange");
         sort = new CudaSort(cu, new SortTrait(), cu.getNumAtoms());
         cufftResult result = cufftPlan3d(&fft, gridSizeX, gridSizeY, gridSizeZ,
-                                       useRealFFT ? CUFFT_D2Z : (cu.getUseDoublePrecision() ? CUFFT_Z2Z : CUFFT_C2C));
+                                       useRealFFT ? (cu.getUseDoublePrecision() ? CUFFT_D2Z : CUFFT_R2C) : (cu.getUseDoublePrecision() ? CUFFT_Z2Z : CUFFT_C2C));
         if (result != CUFFT_SUCCESS)
             throw OpenMMException("Error initializing FFT: "+cu.intToString(result));
         if (useRealFFT) {
-            result = cufftPlan3d(&inverseFFT, gridSizeX, gridSizeY, gridSizeZ, CUFFT_Z2D);
+            result = cufftPlan3d(&inverseFFT, gridSizeX, gridSizeY, gridSizeZ, cu.getUseDoublePrecision() ? CUFFT_Z2D : CUFFT_C2R);
             if (result != CUFFT_SUCCESS)
                 throw OpenMMException("Error initializing inverse real FFT: "+cu.intToString(result));
         }
@@ -823,11 +823,17 @@ void CudaCalcPhyNEOForceKernel::initializeScaleFactors() {
 
 void CudaCalcPhyNEOForceKernel::executePmeFFT(bool forward) {
     cufftResult result;
-    if (useRealFFT) {
+    if (useRealFFT && cu.getUseDoublePrecision()) {
         if (forward)
             result = cufftExecD2Z(fft, (double*) pmeGrid->getDevicePointer(), (double2*) pmeSpectrum->getDevicePointer());
         else
             result = cufftExecZ2D(inverseFFT, (double2*) pmeSpectrum->getDevicePointer(), (double*) pmeGrid->getDevicePointer());
+    }
+    else if (useRealFFT) {
+        if (forward)
+            result = cufftExecR2C(fft, (float*) pmeGrid->getDevicePointer(), (float2*) pmeSpectrum->getDevicePointer());
+        else
+            result = cufftExecC2R(inverseFFT, (float2*) pmeSpectrum->getDevicePointer(), (float*) pmeGrid->getDevicePointer());
     }
     else if (cu.getUseDoublePrecision())
         result = cufftExecZ2Z(fft, (double2*) pmeGrid->getDevicePointer(), (double2*) pmeGrid->getDevicePointer(), forward ? CUFFT_FORWARD : CUFFT_INVERSE);

@@ -47,8 +47,15 @@ void DispersionImpl::initialize(ContextImpl& context) {
         auto& data=*static_cast<CudaPlatform::PlatformData*>(context.getPlatformData());
         if(data.contexts.size()!=1)throw std::runtime_error("Prototype dispersion supports one CUDA device only");
         cu=data.contexts[0];cu->setAsCurrent();
-        if(!cu->getUseDoublePrecision())throw std::runtime_error("Prototype dispersion requires CUDA double precision");
-        engine.reset(createCuda(owner.params));
+        // The adapter reads positions through ContextImpl::getPositions(),
+        // which reconstructs mixed-precision position corrections. Dispersion
+        // coordinates retain mixed position corrections for list bookkeeping.
+        // Mixed force arithmetic/PME are FP32; reductions and output stay FP64.
+        // Forces are accumulated into OpenMM's precision-independent fixed-point
+        // buffer, so accepting a mixed Context does not reinterpret float arrays.
+        if(!cu->getUseDoublePrecision() && !cu->getUseMixedPrecision())
+            throw std::runtime_error("Native dispersion supports CUDA double or mixed precision; single is not validated");
+        engine.reset(cu->getUseMixedPrecision() ? createCudaMixed(owner.params) : createCuda(owner.params));
         extraForce.reset(CudaArray::create<double>(*cu,forces.size(),"dispersionExtraForce"));
         CUmodule module=cu->createModule(R"(
 extern "C" __global__ void addDispersion(const double* f,const int* index,unsigned long long* out,int n,int padded) {

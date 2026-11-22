@@ -17,4 +17,5 @@ public:
 };
 Engine* createCpu(const Parameters& p);
 Engine* createCuda(const Parameters& p);
+Engine* createCudaMixed(const Parameters& p);
 }

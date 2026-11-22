@@ -2,6 +2,7 @@
 
 Usage: python run_hexane_md_pme.py input.pdb length_ps temperature_K nvt|npt
 Defaults: 1 fs, CUDA double, 1 bar isotropic NPT, DCD every 1 ps. No ML/JAX.
+Use --mixed for CUDA mixed real FFTs and a 0.5 fs timestep (fixed-box NVT).
 Optional output destination: PHYNEO_OUTPUT_DIR (otherwise mywork/runs).
 The native dispersion implementation remains experimental; validate long runs.
 """
@@ -24,11 +25,20 @@ TIMESTEP_PS = previous.TIMESTEP_PS
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pdb', help='PhyNEO-named hexane PDB with CRYST1 and CONECT')
-    parser.add_argument('length_ps', help='Production duration in ps, rounded up to 1 fs')
+    parser.add_argument('length_ps', help='Production duration in ps, rounded up to one integration step')
     parser.add_argument('temperature_K', help='Temperature in kelvin')
     parser.add_argument('ensemble', type=str.lower, choices=['nvt', 'npt'])
+    parser.add_argument('--mixed', action='store_true', help='Use mixed precision with 0.5 fs NVT')
+    parser.add_argument('--xml', type=Path, default=XML, help='Trusted, plugin-format hexane XML (default: original model)')
     args = parser.parse_args(argv)
-    return previous.parse_args([args.pdb, args.length_ps, args.temperature_K, args.ensemble])
+    if args.mixed and args.ensemble != 'nvt':
+        parser.error('--mixed is intended for fixed-box NVT')
+    if not args.xml.is_file():
+        parser.error(f'Force field not found: {args.xml}')
+    dt = 0.0005 if args.mixed else TIMESTEP_PS
+    run = previous.parse_args([args.pdb, args.length_ps, args.temperature_K, args.ensemble], dt)
+    run.timestep_ps, run.precision, run.xml = dt, 'mixed' if args.mixed else 'double', args.xml.resolve()
+    return run
 
 
 def verify_installation(require_validated=False):
@@ -74,7 +84,7 @@ def main(argv=None):
     molecules = previous.validate_hexane(pdb.topology, box, np)
     if not np.allclose(box, np.diag(np.diag(box)), atol=1e-12, rtol=0):
         raise ValueError('Native dispersion currently requires an orthorhombic box')
-    system, native = previous.build_system(pdb, mm, app, unit, plugin)
+    system, native = previous.build_system(pdb, mm, app, unit, plugin, xml=args.xml)
     dispersion = add_dispersion(system, box, mm, unit, np)
     if args.ensemble == 'npt':
         barostat = mm.MonteCarloBarostat(previous.PRESSURE_BAR*unit.bar,
@@ -83,28 +93,29 @@ def main(argv=None):
         system.addForce(barostat)
         print('NPT uses isotropic volume moves at 1 bar; use NVT for the fixed-box slab.', flush=True)
     integrator = mm.LangevinMiddleIntegrator(args.temperature_K*unit.kelvin,
-        1/unit.picosecond, TIMESTEP_PS*unit.picosecond)
+        1/unit.picosecond, args.timestep_ps*unit.picosecond)
     integrator.setRandomNumberSeed(previous.SEED)
     destination = Path(os.environ.get('PHYNEO_OUTPUT_DIR', str(BASE/'runs'))).expanduser().resolve()
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     output = destination/f'{args.pdb.stem}_disp_pme_{args.ensemble}_{stamp}_{uuid.uuid4().hex[:8]}'
     output.mkdir(parents=True, exist_ok=False)
     libraries[str(LIBRARY)] = previous.sha256(LIBRARY)
-    interval = min(1000, args.steps)
+    interval = min(round(1/args.timestep_ps), args.steps)
+    fft = 'float R2C/C2R' if args.precision == 'mixed' else 'double D2Z/Z2D'
     report = dict(status='initializing', input_pdb=str(args.pdb), input_sha256=previous.sha256(args.pdb),
-        xml=str(XML), xml_sha256=previous.sha256(XML), libraries=libraries, openmm=mm.__version__,
+        xml=str(args.xml), xml_sha256=previous.sha256(args.xml), libraries=libraries, openmm=mm.__version__,
         runner_sha256=previous.sha256(__file__), base_runner_sha256=previous.sha256(previous.__file__),
-        precision='double', ensemble=args.ensemble, temperature_K=args.temperature_K,
+        precision=args.precision, ensemble=args.ensemble, temperature_K=args.temperature_K,
         pressure_bar=previous.PRESSURE_BAR if args.ensemble == 'npt' else None,
         barostat_interval_steps=25 if args.ensemble == 'npt' else None,
-        requested_length_ps=args.length_ps, steps=args.steps, timestep_fs=TIMESTEP_PS*1000,
-        actual_length_ps=args.steps*TIMESTEP_PS, atoms=system.getNumParticles(), molecules=molecules,
+        requested_length_ps=args.length_ps, steps=args.steps, timestep_fs=args.timestep_ps*1000,
+        actual_length_ps=args.steps*args.timestep_ps, atoms=system.getNumParticles(), molecules=molecules,
         cutoff_nm=previous.CUTOFF_NM, electrostatics='PME', dispersion=dispersion,
         dispersion_description='C6/C8/C10 3D PME plus existing damping/Slater terms; no homogeneous tail',
         dispersion_grid_policy='grid and alpha fixed at construction; current box used in evaluations',
         dispersion_real_space='GPU cell/Verlet list, 0.2 nm skin, displacement/box-change rebuild',
-        dispersion_fft='double D2Z/Z2D for C6/C8/C10, unchanged mesh',
-        electrostatic_fft='double D2Z/Z2D for orthorhombic boxes; complex fallback otherwise',
+        dispersion_fft=fft+' for C6/C8/C10, unchanged mesh',
+        electrostatic_fft=fft+' for orthorhombic boxes',
         electrostatic_fft_optimization='real half-spectrum; skip redundant initial induced FFT pair',
         native_scales={k: previous.NATIVE_SCALES for k in ('m', 'p', 'd')},
         cuda_corrections=['induced-field off-diagonal tj index', 'size_t scale uploads above 2 GiB'],
@@ -132,14 +143,14 @@ def main(argv=None):
         print(label, json.dumps(result), flush=True)
         return result
 
-    print(f'Outputs: {output}\nCUDA double, 1 fs, corrected scales/kernels, native dispersion PME. '
+    print(f'Outputs: {output}\nCUDA {args.precision}, {args.timestep_ps*1000:g} fs, corrected scales/kernels, native dispersion PME. '
           'Experimental implementation; no JAX runtime.', flush=True)
     save_report()
     try:
         simulation = app.Simulation(pdb.topology, system, integrator,
-            mm.Platform.getPlatformByName('CUDA'), previous.cuda_properties())
-        if simulation.context.getPlatform().getPropertyValue(simulation.context, 'Precision') != 'double':
-            raise RuntimeError('CUDA double precision was not selected')
+            mm.Platform.getPlatformByName('CUDA'), dict(previous.cuda_properties(), Precision=args.precision))
+        if simulation.context.getPlatform().getPropertyValue(simulation.context, 'Precision') != args.precision:
+            raise RuntimeError('CUDA precision mismatch')
         simulation.context.setPositions(pdb.positions)
         report['initial'] = snapshot('initial')
         report['actual_electrostatic_pme'] = list(native.getPMEParametersInContext(simulation.context))
@@ -169,7 +180,7 @@ def main(argv=None):
     finally:
         report['completed_steps'] = simulation.currentStep if simulation is not None else 0
         save_report()
-    print(f'Completed {args.steps} steps ({args.steps*TIMESTEP_PS:g} ps). Saved {output}', flush=True)
+    print(f'Completed {args.steps} steps ({args.steps*args.timestep_ps:g} ps). Saved {output}', flush=True)
     return output
 
 
