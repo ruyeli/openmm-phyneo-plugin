@@ -42,7 +42,7 @@ def cuda_properties():
     return {'Precision': 'double', 'TempDirectory': str(cache)}
 
 
-def parse_args(argv=None):
+def parse_args(argv=None, timestep_ps=TIMESTEP_PS):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pdb', type=Path, help='Hexane PDB with CRYST1 and connectivity')
     parser.add_argument('length_ps', help='Production MD duration in ps; rounded up to 1 fs')
@@ -53,7 +53,7 @@ def parse_args(argv=None):
         duration = Decimal(args.length_ps)
         if not duration.is_finite() or duration <= 0:
             raise ValueError()
-        args.steps = int((duration / Decimal('0.001')).to_integral_value(rounding=ROUND_CEILING))
+        args.steps = int((duration / Decimal(str(timestep_ps))).to_integral_value(rounding=ROUND_CEILING))
         args.length_ps = float(duration)
         if not math.isfinite(args.length_ps):
             raise ValueError()
@@ -132,9 +132,9 @@ def validate_hexane(topology, box, np):
     return molecules
 
 
-def build_system(pdb, mm, app, unit, plugin):
+def build_system(pdb, mm, app, unit, plugin, *, xml=None):
     """Preserve the archived XML; apply the validated mapping to the live force."""
-    root = ET.parse(XML).getroot()
+    root = ET.parse(XML if xml is None else xml).getroot()
     multipoles = root.find('ADMPPmeForce')
     if multipoles is None or any(
             float(multipoles.get(f'{family}Scale{distance}', 'nan')) != expected

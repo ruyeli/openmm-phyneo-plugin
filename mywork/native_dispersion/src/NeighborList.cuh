@@ -17,7 +17,7 @@ __device__ inline int cellCoordinate(double x, double length, int cells) {
     return min(cells-1, max(0, int(fraction*cells)));
 }
 
-__global__ void binParticles(int n, const double* x, double lx, double ly, double lz,
+static __global__ void binParticles(int n, const double* x, double lx, double ly, double lz,
                             int nx, int ny, int nz, int* heads, int* next) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i >= n) return;
@@ -27,7 +27,7 @@ __global__ void binParticles(int n, const double* x, double lx, double ly, doubl
     next[i] = atomicExch(&heads[(a*ny+b)*nz+c], i);
 }
 
-__global__ void checkListDisplacement(int n, const double* x, const double* reference,
+static __global__ void checkListDisplacement(int n, const double* x, const double* reference,
                                      double lx, double ly, double lz, double limit2, int* rebuild) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i >= n) return;

@@ -530,7 +530,7 @@ extern "C" __global__ void gridSpreadFixedMultipoles(const real4* __restrict__ p
                     unsigned long long * ulonglong_p = (unsigned long long *) pmeGrid;
                     atomicAdd(&ulonglong_p[PME_MESH_STRIDE*index],  static_cast<unsigned long long>((long long) (add*0x100000000)));
 #else
-                    atomicAdd(&pmeGrid[index].x, add);
+                    atomicAdd(((real*) pmeGrid)+PME_MESH_STRIDE*index, add);
 #endif
                 }
             }
@@ -626,7 +626,7 @@ extern "C" __global__ void gridSpreadInducedDipoles(const real4* __restrict__ po
                     unsigned long long * ulonglong_p = (unsigned long long *) pmeGrid;
                     atomicAdd(&ulonglong_p[PME_MESH_STRIDE*index],  static_cast<unsigned long long>((long long) (add1*0x100000000)));
 #else
-                    atomicAdd(&pmeGrid[index].x, add1);
+                    atomicAdd(((real*) pmeGrid)+PME_MESH_STRIDE*index, add1);
 #endif
                 }
             }
@@ -1470,3 +1470,4 @@ extern "C" __global__ void recordInducedFieldDipoles(const real* __restrict__ ph
 #endif
     }
 }
+
