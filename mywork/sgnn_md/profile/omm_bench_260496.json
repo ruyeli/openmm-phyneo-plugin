@@ -1,0 +1,36 @@
+{
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "nsteps": 1000,
+  "results": [
+    {
+      "variant": "opls",
+      "ms_per_step": 9.708030125999358,
+      "ns_per_day": 4.449924386236177,
+      "finite": true
+    },
+    {
+      "variant": "gs_block1022_mixed.pt",
+      "ms_per_step": 23.0321169779927,
+      "ns_per_day": 1.875641741541944,
+      "finite": true
+    },
+    {
+      "variant": "gs_block1022_mixed.pt:graphs",
+      "ms_per_step": 14.985215323991724,
+      "ns_per_day": 2.882841458463107,
+      "finite": true
+    },
+    {
+      "variant": "gs_block1022_double.pt:graphs",
+      "ms_per_step": 26.18518286298786,
+      "ns_per_day": 1.6497879822356403,
+      "finite": true
+    },
+    {
+      "variant": "torchonly:gs_block1022_mixed.pt:graphs",
+      "ms_per_step": 0.027325237009790726,
+      "ns_per_day": 1580.9560950750874,
+      "finite": true
+    }
+  ]
+}

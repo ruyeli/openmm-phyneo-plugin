@@ -1,0 +1,42 @@
+== hexane: groups [np.str_('CustomNonbondedForce'), np.str_('PhyNEOForce'), np.str_('NativeDispersionPMEMinusCutoff')]
+ rc=0.60: 102/1000 conformers have a within-5-bond pair beyond rc
+   error, conformers WITHOUT such a pair: max|.| 0.0009  mean +0.0001
+   error, conformers WITH such a pair:    mean +7.461  min -2.511  max +20.756
+     CustomNonbondedForce             change vs rc=2.4 on those conformers: mean +0.039  RMS 0.041
+     PhyNEOForce                      change vs rc=2.4 on those conformers: mean +7.484  RMS 12.904
+     NativeDispersionPMEMinusCutoff   change vs rc=2.4 on those conformers: mean -0.062  RMS 0.066
+     1 pair(s) beyond rc: n=  63, mean error +7.602
+     2 pair(s) beyond rc: n=  37, mean error +6.680
+     3 pair(s) beyond rc: n=   2, mean error +17.493
+ rc=0.65: 1/1000 conformers have a within-5-bond pair beyond rc
+   error, conformers WITHOUT such a pair: max|.| 0.0008  mean +0.0001
+   error, conformers WITH such a pair:    mean +19.220  min +19.220  max +19.220
+     CustomNonbondedForce             change vs rc=2.4 on those conformers: mean +0.036  RMS 0.036
+     PhyNEOForce                      change vs rc=2.4 on those conformers: mean +19.245  RMS 19.245
+     NativeDispersionPMEMinusCutoff   change vs rc=2.4 on those conformers: mean -0.061  RMS 0.061
+     1 pair(s) beyond rc: n=   1, mean error +19.220
+ rc=0.70: 0/1000 conformers have a within-5-bond pair beyond rc
+   error, conformers WITHOUT such a pair: max|.| 0.0005  mean +0.0000
+== octane: groups [np.str_('CustomNonbondedForce'), np.str_('PhyNEOForce'), np.str_('NativeDispersionPMEMinusCutoff')]
+ rc=0.60: 856/1000 conformers have a within-5-bond pair beyond rc
+   error, conformers WITHOUT such a pair: max|.| 0.0010  mean +0.0003
+   error, conformers WITH such a pair:    mean +2.085  min -4.569  max +6.658
+     CustomNonbondedForce             change vs rc=2.4 on those conformers: mean +0.174  RMS 0.175
+     PhyNEOForce                      change vs rc=2.4 on those conformers: mean +2.136  RMS 3.386
+     NativeDispersionPMEMinusCutoff   change vs rc=2.4 on those conformers: mean -0.226  RMS 0.227
+     1 pair(s) beyond rc: n= 225, mean error +1.321
+     2 pair(s) beyond rc: n= 253, mean error +1.999
+     3 pair(s) beyond rc: n= 242, mean error +2.544
+     4 pair(s) beyond rc: n= 106, mean error +3.128
+     5 pair(s) beyond rc: n=  30, mean error +1.160
+ rc=0.65: 92/1000 conformers have a within-5-bond pair beyond rc
+   error, conformers WITHOUT such a pair: max|.| 0.0011  mean +0.0005
+   error, conformers WITH such a pair:    mean +2.233  min +0.372  max +6.274
+     CustomNonbondedForce             change vs rc=2.4 on those conformers: mean +0.123  RMS 0.123
+     PhyNEOForce                      change vs rc=2.4 on those conformers: mean +2.259  RMS 2.619
+     NativeDispersionPMEMinusCutoff   change vs rc=2.4 on those conformers: mean -0.149  RMS 0.149
+     1 pair(s) beyond rc: n=  78, mean error +1.963
+     2 pair(s) beyond rc: n=  12, mean error +3.317
+     3 pair(s) beyond rc: n=   2, mean error +6.270
+ rc=0.70: 0/1000 conformers have a within-5-bond pair beyond rc
+   error, conformers WITHOUT such a pair: max|.| 0.0009  mean +0.0003

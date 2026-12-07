@@ -1,0 +1,32 @@
+{
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "nsteps": 1000,
+  "results": [
+    {
+      "variant": "opls",
+      "cutoff_nm": 0.7,
+      "pme": [
+        4.169175808389187,
+        112,
+        112,
+        560
+      ],
+      "ms_per_step": 8.453258351888508,
+      "ns_per_day": 5.1104554246054565,
+      "finite": true
+    },
+    {
+      "variant": "sgnn_box.pt:graphs",
+      "cutoff_nm": 0.7,
+      "pme": [
+        4.169175808389187,
+        112,
+        112,
+        560
+      ],
+      "ms_per_step": 14.09170991089195,
+      "ns_per_day": 3.065632224419358,
+      "finite": true
+    }
+  ]
+}

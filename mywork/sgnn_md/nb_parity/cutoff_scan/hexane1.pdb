@@ -1,0 +1,44 @@
+REMARK   1 CREATED WITH OPENMM 8.5, 2026-12-07
+CRYST1   50.000   50.000   50.000  90.00  90.00  90.00 P 1           1 
+HETATM    1  C00 TE1 A   1      26.075  22.624  23.685  1.00  0.00           C  
+HETATM    2  H01 TE1 A   1      25.478  21.892  23.138  1.00  0.00           H  
+HETATM    3  H02 TE1 A   1      26.605  23.198  22.914  1.00  0.00           H  
+HETATM    4  H03 TE1 A   1      26.709  21.984  24.392  1.00  0.00           H  
+HETATM    5  C00 IN1 A   2      25.215  23.534  24.630  1.00  0.00           C  
+HETATM    6  H01 IN1 A   2      24.670  22.931  25.314  1.00  0.00           H  
+HETATM    7  H02 IN1 A   2      24.495  24.000  23.979  1.00  0.00           H  
+HETATM    8  C00 IN1 A   3      25.974  24.582  25.323  1.00  0.00           C  
+HETATM    9  H01 IN1 A   3      26.557  24.073  26.137  1.00  0.00           H  
+HETATM   10  H02 IN1 A   3      26.731  24.991  24.618  1.00  0.00           H  
+HETATM   11  C00 IN1 A   4      25.100  25.546  26.086  1.00  0.00           C  
+HETATM   12  H01 IN1 A   4      24.199  25.066  26.514  1.00  0.00           H  
+HETATM   13  H02 IN1 A   4      25.633  26.092  26.883  1.00  0.00           H  
+HETATM   14  C00 IN1 A   5      24.612  26.493  25.114  1.00  0.00           C  
+HETATM   15  H01 IN1 A   5      25.373  27.199  24.679  1.00  0.00           H  
+HETATM   16  H02 IN1 A   5      24.222  25.886  24.285  1.00  0.00           H  
+HETATM   17  C00 TE1 A   6      23.269  27.320  25.503  1.00  0.00           C  
+HETATM   18  H01 TE1 A   6      23.148  28.123  24.780  1.00  0.00           H  
+HETATM   19  H02 TE1 A   6      23.574  27.779  26.422  1.00  0.00           H  
+HETATM   20  H03 TE1 A   6      22.361  26.688  25.605  1.00  0.00           H  
+TER      21      TE1 A   6
+CONECT    1    2    3    4    5
+CONECT    2    1
+CONECT    3    1
+CONECT    4    1
+CONECT    5    1    6    7    8
+CONECT    6    5
+CONECT    7    5
+CONECT    8    5    9   10   11
+CONECT    9    8
+CONECT   10    8
+CONECT   11    8   12   13   14
+CONECT   12   11
+CONECT   13   11
+CONECT   14   11   15   16   17
+CONECT   15   14
+CONECT   16   14
+CONECT   17   14   18   19   20
+CONECT   18   17
+CONECT   19   17
+CONECT   20   17
+END
