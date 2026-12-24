@@ -1,0 +1,157 @@
+--- Engine.h
++++ Engine.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "PairList.h"
+ #include <vector>
+ #include <cstddef>
+ namespace NativeDispersion {
+@@ -9,6 +10,7 @@
+ };
+ class Engine {
+ public:
++    atm::PairList pairs{};
+     virtual ~Engine() {}
+     virtual double evaluate(const double* positions, const double* lengths, double* forces)=0;
+     // Diagnostics used by rebuild/reuse tests. The CPU reference has no list.
+--- OpenMMForce.cpp
++++ OpenMMForce.cpp
+@@ -78,6 +78,9 @@
+     for(int i=0;i<owner.params.n;i++)for(int k=0;k<3;k++) {
+         xyz[3*i+k]=positions[i][k];if(!std::isfinite(xyz[3*i+k]))throw std::runtime_error("Nonfinite dispersion position");
+     }
++    // Request this Context's directed neighbor rows even on dispersion-only queries.
++    // ATM checks the current positions and box before returning device pointers.
++    if(cu) engine->pairs=atm::dispersionNeighbors(context,owner.params.cutoff,owner.getForceGroup());
+     double energy=engine->evaluate(xyz.data(),box,forces.data());
+     if(!std::isfinite(energy))throw std::runtime_error("Nonfinite native dispersion energy");
+     for(double f:forces)if(!std::isfinite(f)||std::abs(f)>1e9)throw std::runtime_error("Invalid/excessive native dispersion force");
+--- MixedCudaEngine.cu
++++ MixedCudaEngine.cu
+@@ -1,7 +1,9 @@
+ // Experimental FP32 dispersion arithmetic/real FFT with FP64 reductions.
+ // Formulas match DispersionMath.h (DMFF LGPL-3.0 adaptation; see NOTICE.txt).
+ #include "Engine.h"
+-#include "NeighborList.cuh"
++#include <cuda_runtime.h>
++#include <algorithm>
++#include <cmath>
+ #include <cufft.h>
+ #include <memory>
+ #include <stdexcept>
+@@ -67,15 +69,15 @@
+     if(i<3*n) target[i]=float(source[i]);
+ }
+ __global__ void realKernel(int n,const float* x,const float* q,
+-                           const size_t* offsets,const int* neighbors,
++                           const int* counts, const int* neighbors, int stride,
+                            float lx,float ly,float lz,float cutoff,float alpha,
+                            double* forces,double* energy) {
+     int i=(blockIdx.x*blockDim.x+threadIdx.x)/32,lane=threadIdx.x%32;
+     if(i>=n) return;
+     float box[3]={lx,ly,lz};
+     double fi[3]={0,0,0},ei=0; // mixed: sum FP32 pair terms in FP64
+-    for(size_t pair=offsets[i]+lane;pair<offsets[i+1];pair+=32) {
+-        int j=neighbors[pair]; float dr[3],r2=0;
++    for(int pair=lane;pair<counts[i];pair+=32) {
++        int j=neighbors[size_t(i)*stride+pair]; float dr[3],r2=0;
+         for(int k=0;k<3;k++) {
+             dr[k]=x[3*i+k]-x[3*j+k];
+             dr[k]-=nearbyintf(dr[k]/box[k])*box[k]; r2+=dr[k]*dr[k];
+@@ -144,7 +146,6 @@
+     float *x=nullptr,*q=nullptr,*realMesh=nullptr;
+     cufftComplex* spectrum=nullptr;
+     cufftHandle forward=0,inverse=0;
+-    std::unique_ptr<NeighborList> list;
+ public:
+     explicit CudaEngine(const Parameters& params):p(params),count(size_t(p.grid[0])*p.grid[1]*p.grid[2]),
+         spectrumCount(size_t(p.grid[0])*p.grid[1]*(p.grid[2]/2+1)) {
+@@ -159,7 +160,6 @@
+             check(cudaMemcpy(q,coefficients.data(),3*p.n*sizeof(float),cudaMemcpyHostToDevice));
+             fftcheck(cufftPlan3d(&forward,p.grid[0],p.grid[1],p.grid[2],CUFFT_R2C));
+             fftcheck(cufftPlan3d(&inverse,p.grid[0],p.grid[1],p.grid[2],CUFFT_C2R));
+-            list.reset(new NeighborList(p.n,p.cutoff));
+         } catch(...) {release(); throw;}
+     }
+     void release() {
+@@ -167,15 +167,11 @@
+         cudaFree(preciseX);cudaFree(x);cudaFree(q);cudaFree(forces);cudaFree(energyBuffer);cudaFree(realMesh);cudaFree(spectrum);
+     }
+     ~CudaEngine() {release();}
+-    size_t getNeighborListBuildCount() const override {return list->getBuildCount();}
+-    size_t getNeighborListPairCount() const override {return list->getPairCount();}
+     double evaluate(const double* positions,const double* box,double* output) override {
+         check(cudaMemcpy(preciseX,positions,3*p.n*sizeof(double),cudaMemcpyHostToDevice));
+         convertPositions<<<(3*p.n+127)/128,128>>>(p.n,preciseX,x);
+-        // Conservative list membership/rebuild checks retain corrected geometry.
+         // All force kernels and PME arithmetic below consume FP32 coordinates.
+-        list->update(preciseX,box);
+-        realKernel<<<(p.n+3)/4,128>>>(p.n,x,q,list->getOffsets(),list->getNeighbors(),
++        realKernel<<<(p.n+3)/4,128>>>(p.n,x,q,pairs.counts,pairs.atoms,pairs.stride,
+             box[0],box[1],box[2],p.cutoff,p.alpha,forces,energyBuffer);
+         std::vector<double> values(std::max(size_t(p.n),(spectrumCount+255)/256));
+         check(cudaGetLastError()); check(cudaMemcpy(values.data(),energyBuffer,p.n*sizeof(double),cudaMemcpyDeviceToHost));
+--- CudaEngine.cu
++++ CudaEngine.cu
+@@ -6,7 +6,9 @@
+ #include <string>
+ #include <algorithm>
+ #include <memory>
+-#include "NeighborList.cuh"
++#include <cuda_runtime.h>
++#include <algorithm>
++#include <cmath>
+ namespace NativeDispersion {
+ static void check(cudaError_t e) { if(e!=cudaSuccess) throw std::runtime_error(cudaGetErrorString(e)); }
+ static void fftcheck(cufftResult e) { if(e!=CUFFT_SUCCESS) throw std::runtime_error("cuFFT error "+std::to_string(e)); }
+@@ -29,15 +31,15 @@
+ // One warp owns an atom. Directed pairs retain the original half-energy
+ // convention and avoid unordered cross-atom force atomics.
+ __global__ void neighborRealKernel(int n, const double* x, const double* q,
+-                                   const size_t* offsets, const int* neighbors,
++                                   const int* counts, const int* neighbors, int stride,
+                                    double lx, double ly, double lz, double cutoff, double alpha,
+                                    double* f, double* energy) {
+     int thread = blockIdx.x*blockDim.x+threadIdx.x;
+     int i = thread/32, lane = threadIdx.x%32;
+     if (i >= n) return; // whole warp exits together
+     double box[3] = {lx, ly, lz}, fi[3] = {0, 0, 0}, ei = 0;
+-    for (size_t pair = offsets[i]+lane; pair < offsets[i+1]; pair += 32) {
+-        int j = neighbors[pair];
++    for (int pair = lane; pair < counts[i]; pair += 32) {
++        int j = neighbors[size_t(i)*stride+pair];
+         double dr[3], r2 = 0;
+         for (int k = 0; k < 3; k++) {
+             dr[k] = x[3*i+k]-x[3*j+k];
+@@ -116,7 +118,6 @@
+     cufftDoubleComplex* mesh=nullptr;
+     double* realMesh=nullptr;
+     cufftHandle plan=0, inversePlan=0;
+-    std::unique_ptr<NeighborList> neighborList;
+ public:
+     CudaEngine(const Parameters& parameters):p(parameters),count(size_t(p.grid[0])*p.grid[1]*p.grid[2]) {
+ #ifdef NATIVE_DISPERSION_COMPLEX_FFT
+@@ -137,22 +138,16 @@
+             fftcheck(cufftPlan3d(&plan,p.grid[0],p.grid[1],p.grid[2],CUFFT_D2Z));
+             fftcheck(cufftPlan3d(&inversePlan,p.grid[0],p.grid[1],p.grid[2],CUFFT_Z2D));
+ #endif
+-#ifndef NATIVE_DISPERSION_ALL_PAIRS
+-            neighborList.reset(new NeighborList(p.n, p.cutoff));
+-#endif
+         } catch(...) { release(); throw; }
+     }
+     void release() { if(plan)cufftDestroy(plan);if(inversePlan)cufftDestroy(inversePlan);cudaFree(x);cudaFree(q);cudaFree(f);cudaFree(e);cudaFree(mesh);cudaFree(realMesh); }
+     ~CudaEngine() { release(); }
+-    size_t getNeighborListBuildCount() const override { return neighborList ? neighborList->getBuildCount() : 0; }
+-    size_t getNeighborListPairCount() const override { return neighborList ? neighborList->getPairCount() : 0; }
+     double evaluate(const double* positions,const double* box,double* forces) override {
+         check(cudaMemcpy(x,positions,3*p.n*sizeof(double),cudaMemcpyHostToDevice));
+ #ifdef NATIVE_DISPERSION_ALL_PAIRS
+         realKernel<<<(p.n+127)/128,128>>>(p.n,x,q,box[0],box[1],box[2],p.cutoff,p.alpha,f,e);
+ #else
+-        neighborList->update(x, box);
+-        neighborRealKernel<<<(p.n+3)/4,128>>>(p.n, x, q, neighborList->getOffsets(), neighborList->getNeighbors(),
++        neighborRealKernel<<<(p.n+3)/4,128>>>(p.n, x, q, pairs.counts, pairs.atoms, pairs.stride,
+                                              box[0], box[1], box[2], p.cutoff, p.alpha, f, e);
+ #endif
+         std::vector<double> values(std::max(size_t(p.n),(spectrumCount+255)/256));

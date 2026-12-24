@@ -4,17 +4,21 @@ import math
 from pathlib import Path
 import numpy as np
 
-_library = None
+_libraries = {}
 
 
-def add_correction(system, coefficients, box, cutoff=.6, tolerance=1e-4, group=30, grid=None):
-    global _library
-    if _library is None:
-        _library = ctypes.CDLL(str(Path(__file__).resolve().parent/'build/libNativeDispersion.so'))
+def add_correction(system, coefficients, box, cutoff=.6, tolerance=1e-4, group=30, grid=None, *, library_path=None):
+    # Explicit alternate library for regression tests; production default is unchanged.
+    path = Path(library_path) if library_path is not None else Path(__file__).resolve().parent/'build/libNativeDispersion.so'
+    path = str(path.resolve())
+    if path not in _libraries:
+        _library = ctypes.CDLL(path)
         _library.nd_add_force.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_double),
                                          ctypes.POINTER(ctypes.c_int), ctypes.c_double, ctypes.c_double, ctypes.c_int]
         _library.nd_add_force.restype = ctypes.c_int
         _library.nd_last_error.restype = ctypes.c_char_p
+        _libraries[path] = _library
+    _library = _libraries[path]
     coefficients = np.ascontiguousarray(coefficients, dtype=np.float64)
     box = np.asarray(box, dtype=float)
     if coefficients.shape != (system.getNumParticles(), 3):

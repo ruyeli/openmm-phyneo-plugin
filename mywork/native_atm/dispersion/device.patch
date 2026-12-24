@@ -1,0 +1,186 @@
+--- OpenMMForce.cpp
++++ OpenMMForce.cpp
+@@ -1,4 +1,8 @@
+ #include "Engine.h"
++#include "Device.h"
++#include "Grid.h"
++#include "openmm/Context.h"
++#include <algorithm>
+ #include "openmm/Force.h"
+ #include "openmm/System.h"
+ #include "openmm/internal/ForceImpl.h"
+@@ -14,25 +18,41 @@
+ using namespace OpenMM;
+ namespace NativeDispersion {
+ class DispersionForce;
++class MeshMonitor {
++public:
++    virtual void meshStatus(Context& context, int* out) const = 0;
++    virtual ~MeshMonitor() = default;
++};
+ class DispersionImpl : public ForceImpl {
+     const DispersionForce& owner;
+     std::unique_ptr<Engine> engine;
++    std::unique_ptr<DeviceEngine> device;
++    Mesh current;
++    int replans = 0;
+     CudaContext* cu=nullptr;
+     std::unique_ptr<CudaArray> extraForce;
+     CUfunction addKernel;
+     std::vector<double> xyz,forces;
+ public:
++    void meshStatus(int* out) const {
++        std::copy(current.begin(), current.end(), out);
++        out[3] = replans;
++    }
+     DispersionImpl(const DispersionForce& f):owner(f) {}
+-    ~DispersionImpl() { if(cu)cu->setAsCurrent(); engine.reset(); extraForce.reset(); }
++    ~DispersionImpl() { if(cu)cu->setAsCurrent(); device.reset(); engine.reset(); extraForce.reset(); }
+     void initialize(ContextImpl& context) override;
+     const Force& getOwner() const override;
+     double calcForcesAndEnergy(ContextImpl& context,bool incForce,bool incEnergy,int groups) override;
+     std::map<std::string,double> getDefaultParameters() override { return {}; }
+     std::vector<std::string> getKernelNames() override { return {}; }
+ };
+-class DispersionForce : public Force {
++class DispersionForce : public Force, public MeshMonitor {
+ public:
+     Parameters params;
++    double tolerance = 0;  // Zero keeps the original explicit fixed-grid API.
++    void meshStatus(Context& context, int* out) const override {
++        static_cast<const DispersionImpl&>(getImplInContext(context)).meshStatus(out);
++    }
+     explicit DispersionForce(const Parameters& p):params(p) { setName("NativeDispersionPMEMinusCutoff"); }
+     bool usesPeriodicBoundaryConditions() const override { return true; }
+ protected:
+@@ -41,21 +61,20 @@
+ const Force& DispersionImpl::getOwner() const { return owner; }
+ void DispersionImpl::initialize(ContextImpl& context) {
+     if(context.getSystem().getNumParticles()!=owner.params.n)throw std::runtime_error("Dispersion particle count mismatch");
++    std::copy(owner.params.grid, owner.params.grid+3, current.begin());
+     xyz.resize(3*owner.params.n); forces.resize(3*owner.params.n);
+     auto name=context.getPlatform().getName();
+     if(name=="CUDA") {
+         auto& data=*static_cast<CudaPlatform::PlatformData*>(context.getPlatformData());
+         if(data.contexts.size()!=1)throw std::runtime_error("Prototype dispersion supports one CUDA device only");
+         cu=data.contexts[0];cu->setAsCurrent();
+-        // The adapter reads positions through ContextImpl::getPositions(),
+-        // which reconstructs mixed-precision position corrections. Dispersion
+-        // coordinates retain mixed position corrections for list bookkeeping.
+-        // Mixed force arithmetic/PME are FP32; reductions and output stay FP64.
+-        // Forces are accumulated into OpenMM's precision-independent fixed-point
+-        // buffer, so accepting a mixed Context does not reinterpret float arrays.
+         if(!cu->getUseDoublePrecision() && !cu->getUseMixedPrecision())
+             throw std::runtime_error("Native dispersion supports CUDA double or mixed precision; single is not validated");
+-        engine.reset(cu->getUseMixedPrecision() ? createCudaMixed(owner.params) : createCuda(owner.params));
++        if (cu->getUseMixedPrecision()) {
++            device.reset(createDevice(owner.params));
++            return;
++        }
++        engine.reset(createCuda(owner.params));
+         extraForce.reset(CudaArray::create<double>(*cu,forces.size(),"dispersionExtraForce"));
+         CUmodule module=cu->createModule(R"(
+ extern "C" __global__ void addDispersion(const double* f,const int* index,unsigned long long* out,int n,int padded) {
+@@ -69,12 +88,36 @@
+ double DispersionImpl::calcForcesAndEnergy(ContextImpl& context,bool incForce,bool incEnergy,int groups) {
+     if(!(groups&(1<<owner.getForceGroup())))return 0;
+     if(cu)cu->setAsCurrent();
+-    std::vector<Vec3> positions; context.getPositions(positions);
+     Vec3 a,b,c;context.getPeriodicBoxVectors(a,b,c);
+     if(std::abs(a[1])+std::abs(a[2])+std::abs(b[0])+std::abs(b[2])+std::abs(c[0])+std::abs(c[1])>1e-12)
+         throw std::runtime_error("Prototype dispersion supports orthorhombic boxes only");
+     double box[3]={a[0],b[1],c[2]};
+     for(double length:box)if(!std::isfinite(length)||length<=2*owner.params.cutoff)throw std::runtime_error("Invalid dispersion box/cutoff");
++    if (owner.tolerance > 0) {
++        const Mesh next = meshForBox(box, owner.params.alpha, owner.tolerance);
++        if (next != current) {
++            // Build the replacement before releasing the old plans. This
++            // also invalidates the old influence functions and neighbor list.
++            Parameters p = owner.params;
++            std::copy(next.begin(), next.end(), p.grid);
++            if (device)
++                device.reset(createDevice(p));
++            else
++                engine.reset(cu ? createCuda(p) : createCpu(p));
++            current = next;
++            ++replans;
++        }
++    }
++    if (device) {
++        auto& offsets = cu->getPosCellOffsets();
++        if (offsets.size() < size_t(owner.params.n))
++            throw std::runtime_error("Incomplete periodic position offsets");
++        return device->evaluateMixed(box, cu->getCurrentStream(), offsets.data(),
++            cu->getPosq().getDevicePointer(), cu->getPosqCorrection().getDevicePointer(),
++            cu->getAtomIndexArray().getDevicePointer(), cu->getPaddedNumAtoms(),
++            incForce ? cu->getForce().getDevicePointer() : 0, incEnergy);
++    }
++    std::vector<Vec3> positions; context.getPositions(positions);
+     for(int i=0;i<owner.params.n;i++)for(int k=0;k<3;k++) {
+         xyz[3*i+k]=positions[i][k];if(!std::isfinite(xyz[3*i+k]))throw std::runtime_error("Nonfinite dispersion position");
+     }
+@@ -97,7 +140,8 @@
+ }
+ static thread_local std::string lastError;
+ extern "C" const char* nd_last_error() { return lastError.c_str(); }
+-extern "C" int nd_add_force(void* system,int n,const double* coefficients,const int* grid,double alpha,double cutoff,int group) {
++static int addDispersionForce(void* system, int n, const double* coefficients, const int* grid,
++                              double alpha, double cutoff, int group, double tolerance) {
+     try {
+         if(!system||n<1||group<0||group>31||!std::isfinite(alpha)||alpha<=0||!std::isfinite(cutoff)||cutoff<=0)
+             throw std::runtime_error("Invalid native dispersion parameters");
+@@ -107,6 +151,44 @@
+         if(size>std::numeric_limits<int>::max())throw std::runtime_error("PME grid too large");
+         for(int i=0;i<3*n;i++) { if(!std::isfinite(coefficients[i])||coefficients[i]<0)throw std::runtime_error("Invalid dispersion coefficient");p.q.push_back(std::sqrt(coefficients[i])); }
+         auto f=std::make_unique<NativeDispersion::DispersionForce>(p);f->setForceGroup(group);
++        f->tolerance = tolerance;
+         int index=static_cast<System*>(system)->addForce(f.get());f.release();return index;
+     } catch(const std::exception& e) { lastError=e.what();return -1; }
+ }
++
++extern "C" int nd_add_force(void* system, int n, const double* coefficients, const int* grid,
++                            double alpha, double cutoff, int group) {
++    return addDispersionForce(system,n,coefficients,grid,alpha,cutoff,group,0);
++}
++
++extern "C" int nd_grid_for_box(const double* lengths, double tolerance, double cutoff,
++                               int* grid, double* alpha) {
++    try {
++        *alpha = NativeDispersion::ewaldAlpha(cutoff, tolerance);
++        auto mesh = NativeDispersion::meshForBox(lengths, *alpha, tolerance);
++        std::copy(mesh.begin(), mesh.end(), grid);
++        return 0;
++    } catch (const std::exception& e) {
++        lastError = e.what();
++        return -1;
++    }
++}
++
++extern "C" int nd_add_adaptive_force(void* system, int n, const double* coefficients,
++                                     const double* lengths, double tolerance, double cutoff,
++                                     int group, int* grid, double* alpha) {
++    if (nd_grid_for_box(lengths,tolerance,cutoff,grid,alpha) < 0)
++        return -1;
++    return addDispersionForce(system,n,coefficients,grid,*alpha,cutoff,group,tolerance);
++}
++
++extern "C" int nd_mesh_status(Context* context, int index, int* out) {
++    try {
++        const auto& f = context->getSystem().getForce(index);
++        dynamic_cast<const NativeDispersion::MeshMonitor&>(f).meshStatus(*context, out);
++        return 0;
++    } catch (const std::exception& e) {
++        lastError = e.what();
++        return -1;
++    }
++}
+--- MixedCudaEngine.cu
++++ MixedCudaEngine.cu
+@@ -138,6 +138,7 @@
+     if(threadIdx.x==0) energy[blockIdx.x]=sum[0];
+ }
+ class CudaEngine : public Engine {
++protected:
+     Parameters p;
+     size_t count,spectrumCount;
+     double *preciseX=nullptr,*forces=nullptr,*energyBuffer=nullptr;

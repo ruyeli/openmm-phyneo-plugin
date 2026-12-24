@@ -1,0 +1,2 @@
+c9_table.csv -text whitespace=cr-at-eol
+*.npz binary

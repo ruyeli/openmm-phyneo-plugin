@@ -1,0 +1,8 @@
+static const char* source = R"ATM(
+#define ATM_INLINE __device__ __forceinline__
+@ATM_MATH@
+@ATM_KERNEL@
+@ATM_ROW_MATH@
+@ATM_ROWS@
+@ATM_NEIGHBORS@
+)ATM";

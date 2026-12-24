@@ -1,5 +1,14 @@
 # PhyNEO OpenMM Plugin
 
+## Native three-body dispersion and sGNN
+
+This branch extends `sgnn-md-integration` with an opt-in Axilrod–Teller–Muto
+force, CUDA neighbor lists and fused triangle evaluation, an optimized
+sGNN exporter, and a GPU dispersion correction with box-dependent FFT grids.
+See the [build, validation and integration guide](mywork/native_atm/README.md)
+and [hexane test fixtures](mywork/c9/tests/). Existing runners keep their
+previous settings unless the new forces and model are selected explicitly.
+
 ## This fork: all-mixed real FFTs for fixed-box hexane MD
 
 The `all-mixed-realfft` branch adds CUDA mixed-precision real FFTs for
